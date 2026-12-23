@@ -29,10 +29,21 @@ header button{background:var(--perla);color:var(--pcb);border-color:var(--perla)
 header :focus-visible{outline-color:var(--perla)}
 .fila{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .modos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.modos button{padding:8px 4px;background:transparent;color:var(--pcb)}
-.modos button[aria-pressed=true]{background:var(--pcb);color:var(--perla)}
+.modos button,.dos button{padding:8px 4px;background:transparent;color:var(--pcb)}
+.modos button[aria-pressed=true],.dos button[aria-pressed=true]{background:var(--pcb);color:var(--perla)}
 .check{display:flex;align-items:center;gap:12px;min-height:44px;margin-bottom:12px}
 .check input{width:26px;height:26px;margin:0;accent-color:var(--pcb)}
+.alarma{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--perla2)}
+.alarma button{flex:1;background:transparent;border:0;color:var(--tinta);text-align:left;padding:10px 0;font-weight:400}
+.alarma b{display:block;font-size:30px;line-height:1.15;font-variant-numeric:tabular-nums}
+.alarma.apagada button{opacity:.6}
+.alarma input{width:28px;height:28px;margin:8px;accent-color:var(--pcb);flex:none}
+#lista{margin-bottom:16px}
+.dias{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:12px}
+.dias button{padding:4px 0;background:transparent;color:var(--pcb)}
+.dias button[aria-pressed=true]{background:var(--pcb);color:var(--perla)}
+.dos{grid-template-columns:1fr 1fr;margin-bottom:12px}
+#borrar{margin-top:12px}
 #aviso{position:sticky;bottom:0;background:var(--pcb2);color:var(--perla);padding:14px 20px;text-align:center;font-weight:600}
 #aviso:empty{display:none}
 .nota{font-size:15px}
@@ -57,11 +68,19 @@ header :focus-visible{outline-color:var(--perla)}
     <label class="check" style="margin:14px 0 0"><input type="checkbox" id="luz"> Luz de la pantalla</label>
   </section>
   <section>
-    <h2>Alarma</h2>
-    <form id="f-alarma">
+    <h2>Alarmas</h2>
+    <div id="lista"></div>
+    <div class="fila" id="acciones"><button id="nueva">Añadir alarma</button><button class="claro" id="probar">Probar sonido</button></div>
+    <form id="f-alarma" hidden>
       <label for="alarma">Hora</label><input type="time" id="alarma" required>
-      <label class="check"><input type="checkbox" id="alarma-on"> Suena cada día</label>
-      <div class="fila"><button>Guardar</button><button type="button" class="claro" id="probar">Probar sonido</button></div>
+      <div class="modos dos">
+        <button type="button" data-tipo="dias">Se repite</button><button type="button" data-tipo="fecha">Un solo día</button>
+      </div>
+      <div class="dias" id="dias"></div>
+      <div id="caja-fecha"><label for="fecha">Día</label><input type="date" id="fecha"></div>
+      <label for="nombre">Texto en la pantalla (opcional)</label><input id="nombre" maxlength="20" autocomplete="off">
+      <div class="fila"><button>Guardar</button><button type="button" class="claro" id="cancelar">Cancelar</button></div>
+      <button type="button" class="claro" id="borrar">Borrar alarma</button>
     </form>
   </section>
   <section>
@@ -91,7 +110,7 @@ header :focus-visible{outline-color:var(--perla)}
   const LEER='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
   const $=id=>document.getElementById(id);
   const espera=ms=>new Promise(r=>setTimeout(r,ms));
-  const ERRORES={clave:'La contraseña debe tener entre 8 y 63 letras.',nombre:'El nombre de la red no es válido.',hora:'La hora no es válida.',vacio:'Escribe un mensaje.'};
+  const ERRORES={clave:'La contraseña debe tener entre 8 y 63 letras.',nombre:'El nombre de la red no es válido.',hora:'La hora no es válida.',vacio:'Escribe un mensaje.',dias:'Elige qué días suena.',llena:'Ya hay 8 alarmas. Borra alguna antes.',alarma:'Esa alarma ya no existe.'};
 
   let aparato=null, rx=null, resto='', pendiente=null, cola=Promise.resolve();
   let desfase=0, sondeo=null, quitarAviso=null, emparejado=false;
@@ -104,6 +123,64 @@ header :focus-visible{outline-color:var(--perla)}
   const segundosHoy=()=>{const d=new Date();return d.getHours()*3600+d.getMinutes()*60+d.getSeconds()};
   const hhmm=s=>[s/3600,s/60%60].map(n=>String(Math.floor(n)).padStart(2,'0')).join(':');
 
+  // Los dias van como numero desde 1970, igual que en el reloj.
+  const DIA=864e5, NOMBRES=['lunes','martes','miércoles','jueves','viernes','sábado','domingo'];
+  const hoy=()=>{const d=new Date();return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/DIA};
+  const pasada=a=>a.date&&a.date*86400+a.s<=hoy()*86400+segundosHoy();
+  const cuando=a=>{
+    if(a.date){
+      const n=a.date-hoy();
+      return n===0?'Hoy':n===1?'Mañana':new Date(a.date*DIA).toLocaleDateString('es',{timeZone:'UTC',weekday:'long',day:'numeric',month:'long',year:'numeric'});
+    }
+    if(a.days===127)return 'Todos los días';
+    if(a.days===31)return 'De lunes a viernes';
+    if(a.days===96)return 'Fines de semana';
+    return NOMBRES.filter((_,i)=>a.days>>i&1).join(', ').replace(/, ([^,]*)$/,' y $1');
+  };
+  const ordenAlarma=(a,id,on)=>({cmd:'app_alarm_set',...(id===null?{}:{id}),seconds:a.s,on,...(a.date?{date:a.date}:{days:a.days}),text:a.text||''});
+
+  let alarmas=[], dibujada='', editando=null, tipo='dias', dias=127;
+  const listaAlarmas=lista=>{
+    alarmas=lista;
+    const firma=JSON.stringify(lista)+hoy();
+    if(firma===dibujada)return;  // no se redibuja si no cambia: se perderia el foco
+    dibujada=firma;
+    $('nueva').disabled=lista.length>=8;
+    const filas=lista.map((a,id)=>({a,id})).sort((x,y)=>x.a.s-y.a.s).map(({a,id})=>{
+      const fila=document.createElement('div'), abrir=document.createElement('button'), hora=document.createElement('b'), si=document.createElement('input');
+      fila.className='alarma'+(a.on?'':' apagada');
+      hora.textContent=hhmm(a.s);
+      abrir.append(hora,[a.text,cuando(a)].filter(Boolean).join(' · '));
+      abrir.onclick=()=>editaAlarma(id);
+      si.type='checkbox';si.checked=a.on;si.setAttribute('aria-label','Alarma de las '+hhmm(a.s));
+      si.onchange=async()=>{
+        if(si.checked&&pasada(a)){si.checked=false;editaAlarma(id);avisa('Ese día ya ha pasado. Elige otro.');return}
+        if(!await manda(ordenAlarma(a,id,si.checked),si.checked?'Alarma encendida.':'Alarma apagada.'))si.checked=a.on;
+      };
+      fila.append(abrir,si);
+      return fila;
+    });
+    if(!filas.length){const p=document.createElement('p');p.textContent='No hay ninguna alarma.';filas.push(p)}
+    $('lista').replaceChildren(...filas);
+  };
+  const pintaTipo=()=>{
+    document.querySelectorAll('[data-tipo]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tipo===tipo));
+    $('dias').hidden=tipo!=='dias';$('caja-fecha').hidden=tipo!=='fecha';$('fecha').required=tipo==='fecha';
+    [...$('dias').children].forEach((b,i)=>b.setAttribute('aria-pressed',!!(dias>>i&1)));
+  };
+  const editaAlarma=id=>{
+    const a=id===null?{s:8*3600,days:127}:alarmas[id];
+    editando=id;tipo=a.date?'fecha':'dias';dias=a.days||127;
+    $('alarma').value=hhmm(a.s);$('nombre').value=a.text||'';
+    $('fecha').min=new Date(hoy()*DIA).toISOString().slice(0,10);
+    $('fecha').value=new Date(Math.max(a.date||0,hoy())*DIA).toISOString().slice(0,10);
+    $('borrar').hidden=id===null;
+    pintaTipo();
+    $('f-alarma').hidden=false;$('lista').hidden=$('acciones').hidden=true;
+    $('alarma').focus();
+  };
+  const cierraAlarma=()=>{$('f-alarma').hidden=true;$('lista').hidden=$('acciones').hidden=false};
+
   const pinta=s=>{
     desfase=s.time-segundosHoy();
     $('ambiente').hidden=s.temp===undefined;
@@ -111,7 +188,7 @@ header :focus-visible{outline-color:var(--perla)}
     document.querySelectorAll('[data-modo]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.modo===s.mode));
     $('luz').checked=s.light;
     $('red').textContent=s.net_text;
-    if(!$('f-alarma').dataset.tocado){$('alarma').value=hhmm(s.alarm);$('alarma-on').checked=s.alarm_on}
+    listaAlarmas(s.alarms||[]);
   };
   const tic=()=>{$('hora').textContent=hhmm(((segundosHoy()+desfase)%86400+86400)%86400)};
 
@@ -169,6 +246,7 @@ header :focus-visible{outline-color:var(--perla)}
     rx=null;clearInterval(sondeo);
     if(!emparejado)return;  // durante el emparejamiento es normal que se corte
     emparejado=false;
+    cierraAlarma();
     $('panel').hidden=true;$('hora').hidden=true;$('ambiente').hidden=true;
     $('conectar').hidden=false;$('conectar').disabled=false;$('conectar').textContent='Volver a conectar';
     $('estado').textContent='Se ha perdido la conexión con el reloj.';
@@ -203,7 +281,7 @@ header :focus-visible{outline-color:var(--perla)}
     try{
       await empareja();
       emparejado=true;
-      await pide({cmd:'app_time',seconds:segundosHoy()});
+      await pide({cmd:'app_time',day:hoy(),seconds:segundosHoy()});
       await pide({cmd:'app_hello'});
     }catch{
       emparejado=false;
@@ -222,15 +300,28 @@ header :focus-visible{outline-color:var(--perla)}
 
   document.querySelectorAll('[data-modo]').forEach(b=>b.onclick=()=>manda({cmd:'app_mode',value:+b.dataset.modo},'Pantalla cambiada.'));
   $('luz').onchange=e=>manda({cmd:'app_light',on:e.target.checked},e.target.checked?'Luz encendida.':'Luz apagada.');
-  $('f-alarma').oninput=()=>$('f-alarma').dataset.tocado='1';
-  $('f-alarma').onsubmit=async e=>{
-    e.preventDefault();
-    const [h,m]=$('alarma').value.split(':').map(Number), on=$('alarma-on').checked;
-    if(await manda({cmd:'app_alarm',seconds:h*3600+m*60,on},on?`Alarma puesta a las ${$('alarma').value}.`:'Alarma apagada.'))delete $('f-alarma').dataset.tocado;
-  };
-  $('probar').onclick=()=>manda({cmd:'app_ring'},'Suena 5 segundos. El botón MODO la calla.');
   // El LCD no tiene tildes ni enes: se cambian por la letra normal.
   const limpia=t=>t.normalize('NFD').replace(/[^\x20-\x7e]/g,'').trim();
+  NOMBRES.forEach((nombre,i)=>{
+    const b=document.createElement('button');
+    b.type='button';b.textContent='LMXJVSD'[i];b.setAttribute('aria-label',nombre);
+    b.onclick=()=>{dias^=1<<i;pintaTipo()};
+    $('dias').append(b);
+  });
+  document.querySelectorAll('[data-tipo]').forEach(b=>b.onclick=()=>{tipo=b.dataset.tipo;pintaTipo()});
+  $('nueva').onclick=()=>editaAlarma(null);
+  $('cancelar').onclick=cierraAlarma;
+  $('borrar').onclick=async()=>{if(await manda({cmd:'app_alarm_del',id:editando},'Alarma borrada.'))cierraAlarma()};
+  $('f-alarma').onsubmit=async e=>{
+    e.preventDefault();
+    const [h,m]=$('alarma').value.split(':').map(Number);
+    const a={s:h*3600+m*60,text:limpia($('nombre').value)};
+    if(tipo==='fecha')a.date=$('fecha').valueAsNumber/DIA;else a.days=dias;
+    if(!a.date&&!a.days){avisa(ERRORES.dias);return}
+    if(pasada(a)){avisa('Esa hora ya ha pasado. Elige otra.');return}
+    if(await manda(ordenAlarma(a,editando,true),`Alarma puesta a las ${hhmm(a.s)}.`))cierraAlarma();
+  };
+  $('probar').onclick=()=>manda({cmd:'app_ring'},'Suena 5 segundos. El botón MODO la calla.');
   $('f-mensaje').onsubmit=async e=>{
     e.preventDefault();
     if(await manda({cmd:'app_message',text:limpia($('texto').value)},'Mensaje en pantalla.'))$('texto').value='';
