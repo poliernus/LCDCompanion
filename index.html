@@ -66,6 +66,8 @@ header :focus-visible{outline-color:var(--perla)}
       <button data-modo="0">Hora</button><button data-modo="1">Segundos</button><button data-modo="2">Compañero</button>
     </div>
     <label class="check" style="margin:14px 0 0"><input type="checkbox" id="luz"> Luz de la pantalla</label>
+    <label class="check" id="caja-silencio" style="margin:0"><input type="checkbox" id="silencio" aria-describedby="nota-silencio"> Modo silencio</label>
+    <p class="nota" id="nota-silencio" style="margin:0 0 0 38px">El reloj no pita. Las alarmas siguen sonando.</p>
   </section>
   <section>
     <h2>Alarmas</h2>
@@ -187,6 +189,9 @@ header :focus-visible{outline-color:var(--perla)}
     if(s.temp!==undefined)$('ambiente').textContent=(s.temp/10).toFixed(1).replace('.',',')+' °C'+(s.hum!==undefined?` · ${s.hum} % de humedad`:'');
     document.querySelectorAll('[data-modo]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.modo===s.mode));
     $('luz').checked=s.light;
+    // Un reloj con un programa antiguo no lo tiene.
+    $('caja-silencio').hidden=$('nota-silencio').hidden=s.silent===undefined;
+    $('silencio').checked=!!s.silent;
     $('red').textContent=s.net_text;
     listaAlarmas(s.alarms||[]);
   };
@@ -300,6 +305,7 @@ header :focus-visible{outline-color:var(--perla)}
 
   document.querySelectorAll('[data-modo]').forEach(b=>b.onclick=()=>manda({cmd:'app_mode',value:+b.dataset.modo},'Pantalla cambiada.'));
   $('luz').onchange=e=>manda({cmd:'app_light',on:e.target.checked},e.target.checked?'Luz encendida.':'Luz apagada.');
+  $('silencio').onchange=async e=>{const on=e.target.checked;if(!await manda({cmd:'app_silent',on},on?'Modo silencio puesto.':'Modo silencio quitado.'))e.target.checked=!on};
   // El LCD no tiene tildes ni enes: se cambian por la letra normal.
   const limpia=t=>t.normalize('NFD').replace(/[^\x20-\x7e]/g,'').trim();
   NOMBRES.forEach((nombre,i)=>{
